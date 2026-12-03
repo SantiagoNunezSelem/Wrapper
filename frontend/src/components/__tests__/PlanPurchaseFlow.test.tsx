@@ -1,12 +1,13 @@
 import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { ComponentProps } from 'react'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { shellCopy } from '../../copy/shellCopy'
 import { ApiError, startCheckout } from '../../lib/api'
 import type { SubscriptionPlan } from '../../types'
 import { ModalShell } from '../ModalShell'
 import { PlanPurchaseFlow } from '../PlanPurchaseFlow'
+import { TooltipProvider } from '../TooltipProvider'
 
 // Only the checkout call is replaced: what these tests check is when it is made and for
 // which address, and a real request has no place in a component test.
@@ -29,19 +30,22 @@ const plan: SubscriptionPlan = {
   providerConfigured: true,
 }
 
+// El provider de tooltips es el de la raíz de la app: la cruz del modal de la ayuda lo usa.
 function renderFlow(props: Partial<ComponentProps<typeof PlanPurchaseFlow>> = {}) {
   return render(
-    <PlanPurchaseFlow
-      copy={copy}
-      token="token"
-      locale="es-AR"
-      payerEmail={null}
-      payerEmailLocked={false}
-      plan={plan}
-      trialAvailable={false}
-      trialDeniedReason={null}
-      {...props}
-    />,
+    <TooltipProvider>
+      <PlanPurchaseFlow
+        copy={copy}
+        token="token"
+        locale="es-AR"
+        payerEmail={null}
+        payerEmailLocked={false}
+        plan={plan}
+        trialAvailable={false}
+        trialDeniedReason={null}
+        {...props}
+      />
+    </TooltipProvider>,
   )
 }
 
@@ -277,6 +281,96 @@ describe('PlanPurchaseFlow', () => {
 
       expect(await screen.findByLabelText(copy.payerEmailAskTitle)).toHaveValue('')
       expect(screen.queryByText(copy.genericError)).not.toBeInTheDocument()
+    })
+  })
+
+  /**
+   * El «?» adentro de los campos donde se escribe el mail: abre un video que muestra dónde se ve
+   * ese mail en la app de Mercado Pago. Lo de adentro del video se prueba en MailHelp.test.tsx.
+   */
+  describe('ayuda para encontrar el mail', () => {
+    // jsdom no reproduce video: alcanza con que pedirlo no explote.
+    let play: ReturnType<typeof vi.spyOn>
+
+    beforeEach(() => {
+      play = vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue(undefined)
+    })
+
+    afterEach(() => {
+      play.mockRestore()
+    })
+
+    const help = () => screen.getByRole('button', { name: copy.payerEmailHelp })
+
+    it('mientras no hay un campo para escribir el mail no hay «?»', () => {
+      renderFlow()
+
+      expect(screen.queryByRole('button', { name: copy.payerEmailHelp })).not.toBeInTheDocument()
+    })
+
+    it('el campo del primer pago lo trae adentro, pegado al campo', async () => {
+      renderFlow()
+
+      await userEvent.click(screen.getByRole('button', { name: copy.buyCta }))
+
+      expect(help().parentElement).toHaveClass('plan-field')
+      expect(help().parentElement).toContainElement(askField())
+    })
+
+    it('abrirla no manda nada ni toca lo que ya se escribió', async () => {
+      renderFlow()
+      await userEvent.click(screen.getByRole('button', { name: copy.buyCta }))
+      await userEvent.type(askField(), 'ana@hotmail.com')
+
+      await userEvent.click(help())
+
+      expect(screen.getByRole('dialog', { name: copy.mailHelp.title })).toBeInTheDocument()
+      await userEvent.click(screen.getByRole('button', { name: copy.mailHelp.done }))
+
+      expect(screen.queryByRole('dialog', { name: copy.mailHelp.title })).not.toBeInTheDocument()
+      expect(checkout).not.toHaveBeenCalled()
+      expect(askField()).toHaveValue('ana@hotmail.com')
+    })
+
+    it('el campo de "Cambiar" también lo trae', async () => {
+      renderFlow({ payerEmail: 'ana@hotmail.com' })
+
+      await userEvent.click(screen.getByRole('button', { name: copy.payerEmailChange }))
+
+      expect(help().parentElement).toContainElement(screen.getByLabelText(copy.payerEmailInputLabel))
+    })
+
+    it('dentro de un popover, Escape cierra la ayuda y recién el siguiente cierra el popover', async () => {
+      const onDismiss = vi.fn()
+      render(
+        <TooltipProvider>
+          <ModalShell onDismiss={onDismiss} label="Desbloquear VIP">
+            <PlanPurchaseFlow
+              copy={copy}
+              token="token"
+              locale="es-AR"
+              payerEmail={null}
+              payerEmailLocked={false}
+              plan={plan}
+              trialAvailable={false}
+              trialDeniedReason={null}
+            />
+          </ModalShell>
+        </TooltipProvider>,
+      )
+      await userEvent.click(screen.getByRole('button', { name: copy.buyCta }))
+      await userEvent.click(help())
+
+      await userEvent.keyboard('{Escape}')
+
+      expect(screen.queryByRole('dialog', { name: copy.mailHelp.title })).not.toBeInTheDocument()
+      expect(onDismiss).not.toHaveBeenCalled()
+      // El campo sigue donde estaba.
+      expect(askField()).toBeInTheDocument()
+
+      await userEvent.keyboard('{Escape}')
+
+      expect(onDismiss).toHaveBeenCalledTimes(1)
     })
   })
 

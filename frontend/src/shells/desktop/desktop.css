@@ -1461,6 +1461,55 @@
   gap: 10px;
 }
 
+/* La ayuda del mail de Mercado Pago (MailHelpModal): los pasos y el video del tutorial de
+   exportación, en un modal más angosto porque el video es cuadrado y hay un solo botón. Los
+   pasos son sólo para leer: una lista común, sin hover ni paso marcado. */
+.mail-help-modal {
+  width: min(640px, 100%);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.mail-help-modal .tutorial-body {
+  margin-top: 18px;
+}
+
+.mail-help-steps {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.mail-help-step {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+  padding: 11px 12px;
+}
+
+/* Todos con el número en verde: no hay un paso activo que distinguir. */
+.mail-help-step .tutorial-step-num {
+  background: var(--vz-brand-sweep);
+  color: var(--vz-on-brand);
+}
+
+.mail-help-step-text {
+  font-size: 0.87rem;
+  font-weight: 700;
+  line-height: 1.4;
+  color: var(--vz-text-strong);
+}
+
+.mail-help-foot {
+  margin-top: 20px;
+  display: flex;
+  justify-content: flex-end;
+}
+
 @media (max-width: 760px) {
   .tutorial-body {
     grid-template-columns: 1fr;

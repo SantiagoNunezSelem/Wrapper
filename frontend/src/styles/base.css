@@ -2789,6 +2789,52 @@ button.chat-bubble-divider.is-expandable:active {
   }
 }
 
+/* The address field with its «?» inside, on the right: the video that shows where to find the
+   Mercado Pago email (MailHelpButton). The button's hit area is bigger than the circle drawn in
+   it, so a thumb does not have to aim. */
+.plan-field {
+  position: relative;
+}
+
+.plan-field .word-search-input {
+  padding-right: 44px;
+}
+
+.plan-help {
+  position: absolute;
+  top: 50%;
+  right: 4px;
+  width: 34px;
+  height: 34px;
+  margin-top: -17px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+}
+
+.plan-help > span {
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  border: 1.5px solid var(--vz-brand-violet);
+  color: var(--vz-brand-violet);
+  font-size: 0.75rem;
+  font-weight: 700;
+  line-height: 1;
+  transition: background 140ms ease, color 140ms ease;
+}
+
+.plan-help:hover > span,
+.plan-help:focus-visible > span {
+  background: var(--vz-brand-violet);
+  color: var(--vz-card);
+}
+
 .plan-payer-field {
   display: grid;
   gap: 6px;
@@ -3395,6 +3441,29 @@ a.subpage-banner-cta {
   .tutorial-video-spinner {
     animation-duration: 2.4s;
   }
+}
+
+/* El video de ayuda del mail de Mercado Pago (MailHelpVideo): el mismo contenedor y el mismo
+   spinner que los del tutorial, con su primer cuadro de fondo mientras baja. El botón de play
+   sólo aparece si el video no arrancó solo. */
+.mail-help-video {
+  background-size: cover;
+  background-position: center;
+}
+
+.mail-help-play {
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  width: 56px;
+  height: 56px;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: 50%;
+  background: rgba(18, 18, 18, 0.62);
+  color: #fff;
+  cursor: pointer;
 }
 
 

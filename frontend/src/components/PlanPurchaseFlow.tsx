@@ -5,6 +5,8 @@ import { formatMoney, formatTrialLength, planOffersTrial } from '../lib/format'
 import { isPlausibleEmail } from '../lib/payerEmail'
 import { checkoutErrorMessage } from '../lib/paymentReasons'
 import type { SubscriptionPlan } from '../types'
+import { MailHelpButton } from './MailHelpButton'
+import type { MailHelpCopy } from './mailHelpDialog'
 import { PlanExamples, type PlanExamplesProps } from './PlanExamples'
 
 export interface PlanPurchaseFlowCopy {
@@ -35,6 +37,9 @@ export interface PlanPurchaseFlowCopy {
   payerEmailAskBody: string
   payerEmailAskPlaceholder: string
   payerEmailAskCta: string
+  /** The «?» inside the address fields: what it says, and the video it opens. */
+  payerEmailHelp: string
+  mailHelp: MailHelpCopy
   buyCta: string
   buyTrialCta: string
   trialUnavailable: string
@@ -311,7 +316,13 @@ export function PlanPurchaseFlow({
 
 type PayerEmailCopy = Pick<
   PlanPurchaseFlowCopy,
-  'payerEmailLabel' | 'payerEmailChange' | 'payerEmailInputLabel' | 'payerEmailHint' | 'payerEmailCancel'
+  | 'payerEmailLabel'
+  | 'payerEmailChange'
+  | 'payerEmailInputLabel'
+  | 'payerEmailHint'
+  | 'payerEmailCancel'
+  | 'payerEmailHelp'
+  | 'mailHelp'
 >
 
 /**
@@ -389,7 +400,10 @@ function PayerEmailAsk({
   onSubmit,
   onCancel,
 }: {
-  copy: Pick<PlanPurchaseFlowCopy, 'payerEmailAskTitle' | 'payerEmailAskBody' | 'payerEmailAskPlaceholder'>
+  copy: Pick<
+    PlanPurchaseFlowCopy,
+    'payerEmailAskTitle' | 'payerEmailAskBody' | 'payerEmailAskPlaceholder' | 'payerEmailHelp' | 'mailHelp'
+  >
   value: string
   error: string
   disabled: boolean
@@ -407,27 +421,30 @@ function PayerEmailAsk({
       <p className="plan-ask-body" id={`${id}-body`}>
         {copy.payerEmailAskBody}
       </p>
-      <input
-        {...NO_AUTOFILL}
-        id={id}
-        className="word-search-input"
-        value={value}
-        placeholder={copy.payerEmailAskPlaceholder}
-        onChange={(event) => onChange(event.target.value)}
-        onKeyDown={(event) => {
-          if (event.key === 'Enter') {
-            event.preventDefault()
-            onSubmit()
-          } else if (event.key === 'Escape') {
-            event.stopPropagation()
-            onCancel()
-          }
-        }}
-        autoFocus
-        disabled={disabled}
-        aria-invalid={error ? true : undefined}
-        aria-describedby={error ? `${id}-error ${id}-body` : `${id}-body`}
-      />
+      <div className="plan-field">
+        <input
+          {...NO_AUTOFILL}
+          id={id}
+          className="word-search-input"
+          value={value}
+          placeholder={copy.payerEmailAskPlaceholder}
+          onChange={(event) => onChange(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === 'Enter') {
+              event.preventDefault()
+              onSubmit()
+            } else if (event.key === 'Escape') {
+              event.stopPropagation()
+              onCancel()
+            }
+          }}
+          autoFocus
+          disabled={disabled}
+          aria-invalid={error ? true : undefined}
+          aria-describedby={error ? `${id}-error ${id}-body` : `${id}-body`}
+        />
+        <MailHelpButton label={copy.payerEmailHelp} copy={copy.mailHelp} />
+      </div>
       {error ? (
         <span id={`${id}-error`} className="plan-payer-field-error" role="alert">
           {error}
@@ -464,17 +481,20 @@ function PayerEmailField({
           {copy.payerEmailCancel}
         </button>
       </div>
-      <input
-        {...NO_AUTOFILL}
-        id={id}
-        className="word-search-input"
-        value={value}
-        onChange={(event) => onChange(event.target.value)}
-        autoFocus
-        disabled={disabled}
-        aria-invalid={error ? true : undefined}
-        aria-describedby={error ? `${id}-error ${id}-hint` : `${id}-hint`}
-      />
+      <div className="plan-field">
+        <input
+          {...NO_AUTOFILL}
+          id={id}
+          className="word-search-input"
+          value={value}
+          onChange={(event) => onChange(event.target.value)}
+          autoFocus
+          disabled={disabled}
+          aria-invalid={error ? true : undefined}
+          aria-describedby={error ? `${id}-error ${id}-hint` : `${id}-hint`}
+        />
+        <MailHelpButton label={copy.payerEmailHelp} copy={copy.mailHelp} />
+      </div>
       {error ? (
         <span id={`${id}-error`} className="plan-payer-field-error" role="alert">
           {error}

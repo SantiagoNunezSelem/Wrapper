@@ -156,7 +156,12 @@ alojada de Mercado Pago a autorizarla:
    Si se pide el checkout con el mismo mail, se retoma el que ya estaba abierto. Si se
    pide con otro, el anterior se cancela en Mercado Pago y se abre uno nuevo, así nunca
    hay dos que se puedan pagar a la vez. Un checkout sin terminar también ofrece "Pagar
-   con otro mail" desde el cartel de estado.
+   con otro mail" desde el cartel de estado. Los campos donde se escribe el mail traen un
+   «?» adentro, a la derecha: abre un video de 6 segundos
+   (`frontend/public/ayuda/mercadopago-mail.mp4`) que muestra dónde se ve ese mail en la
+   app de Mercado Pago, en un modal en escritorio y en una hoja inferior en teléfono
+   (`MailHelpModal` y `MailHelpSheet`). La receta para optimizar un video nuevo está en
+   `frontend/src/lib/mailHelpVideo.ts`.
 2. Mercado Pago devuelve el `id` del preapproval y un `init_point`. El id se guarda
    **antes** de mandar a nadie a pagar; el navegador va al `init_point`.
 3. El pagador autoriza en la página de Mercado Pago y el preapproval pasa de `pending` a

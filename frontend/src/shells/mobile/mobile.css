@@ -2110,6 +2110,13 @@
   border-top: 0;
 }
 
+/* La ayuda del mail de Mercado Pago (MailHelpSheet): el video es cuadrado, y a todo el ancho de
+   un teléfono ocuparía media pantalla. */
+.m-mail-help-art .tutorial-video {
+  max-width: 260px;
+  margin-inline: auto;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .m-drawer,
   .m-sheet,
