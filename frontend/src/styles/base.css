@@ -2727,6 +2727,68 @@ button.chat-bubble-divider.is-expandable:active {
   text-decoration: underline;
 }
 
+/* The first time nobody has said which Mercado Pago account pays, so nothing is filled
+   in: this panel opens in the very slot the "Vas a pagar con…" line takes afterwards, and
+   the button below it turns into "Continuar a Mercado Pago". */
+.plan-ask {
+  display: grid;
+  gap: 8px;
+  padding: 11px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--vz-surface-5);
+  background: var(--vz-surface-1);
+  animation: plan-ask-open 180ms ease-out;
+}
+
+.plan-ask-title {
+  font-size: 0.85rem;
+  font-weight: 700;
+  color: var(--vz-text-strong);
+}
+
+.plan-ask-body {
+  margin: 0;
+  font-size: 0.75rem;
+  line-height: 1.45;
+  color: var(--vz-text-dim);
+}
+
+.plan-ask-cancel {
+  justify-self: center;
+  padding: 4px 8px;
+  background: none;
+  border: none;
+  color: var(--vz-text-dim);
+  font-size: 0.85rem;
+  cursor: pointer;
+}
+
+.plan-ask-cancel:hover {
+  text-decoration: underline;
+}
+
+.plan-ask-cancel:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+@keyframes plan-ask-open {
+  from {
+    opacity: 0;
+    transform: translateY(-6px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .plan-ask {
+    animation: none;
+  }
+}
+
 .plan-payer-field {
   display: grid;
   gap: 6px;

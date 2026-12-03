@@ -615,9 +615,17 @@ describe('SubscriptionPage', () => {
         ...overrides,
       })
 
+    // La cuenta ya dijo con qué mail de Mercado Pago paga (el servidor lo guarda al abrir el
+    // primer checkout y lo devuelve en la vista general). Sin eso la tarjeta del plan pregunta
+    // antes de abrir nada: eso se prueba en PlanPurchaseFlow.test.tsx.
+    const known = (data: SubscriptionOverview, email = 'santi@hotmail.com'): SubscriptionOverview => ({
+      ...data,
+      mercadoPagoEmail: email,
+    })
+
     it('si Mercado Pago no responde, lo dice y sugiere reintentar', async () => {
       checkout.mockRejectedValue(new ApiError('No pudimos…', 502, 'provider_unreachable'))
-      renderPage(overview(null, { canSubscribe: true }))
+      renderPage(known(overview(null, { canSubscribe: true })))
 
       await userEvent.click(screen.getByRole('button', { name: copy.buyCta }))
 
@@ -627,7 +635,7 @@ describe('SubscriptionPage', () => {
     it('nunca muestra el mensaje crudo del servidor', async () => {
       // Los conflictos llegan con un mensaje en inglés pensado para logs.
       checkout.mockRejectedValue(new ApiError('This account already has an active subscription.', 409, 'something_new'))
-      renderPage(overview(null, { canSubscribe: true }))
+      renderPage(known(overview(null, { canSubscribe: true })))
 
       await userEvent.click(screen.getByRole('button', { name: copy.buyCta }))
 
@@ -635,19 +643,33 @@ describe('SubscriptionPage', () => {
       expect(screen.queryByText(/active subscription/)).not.toBeInTheDocument()
     })
 
-    it('la tarjeta del plan dice con qué cuenta se va a pagar, y el botón la usa tal cual', async () => {
+    it('sin mail guardado la tarjeta del plan no ofrece el de Google: el botón pregunta primero', async () => {
       renderPage(overview(null, { canSubscribe: true }))
 
-      expect(screen.getByText(copy.payerEmailLabel)).toBeInTheDocument()
-      expect(screen.getByText('santi@example.com')).toBeInTheDocument()
+      expect(screen.queryByText(copy.payerEmailLabel)).not.toBeInTheDocument()
+      expect(screen.queryByText('santi@example.com')).not.toBeInTheDocument()
 
       await userEvent.click(screen.getByRole('button', { name: copy.buyCta }))
 
-      expect(checkout).toHaveBeenCalledWith('token', 'santi@example.com')
+      expect(checkout).not.toHaveBeenCalled()
+      expect(screen.getByLabelText(copy.payerEmailAskTitle)).toHaveValue('')
+    })
+
+    it('la tarjeta del plan dice con qué cuenta se va a pagar, y el botón usa la guardada tal cual', async () => {
+      renderPage(known(overview(null, { canSubscribe: true })))
+
+      expect(screen.getByText(copy.payerEmailLabel)).toBeInTheDocument()
+      expect(screen.getByText('santi@hotmail.com')).toBeInTheDocument()
+      // El de Google ya no se ofrece de antemano: es justo el que muchas veces no es.
+      expect(screen.queryByText('santi@example.com')).not.toBeInTheDocument()
+
+      await userEvent.click(screen.getByRole('button', { name: copy.buyCta }))
+
+      expect(checkout).toHaveBeenCalledWith('token', 'santi@hotmail.com')
     })
 
     it('"Cambiar" deja abrir el pago a nombre de otra cuenta', async () => {
-      renderPage(overview(null, { canSubscribe: true }))
+      renderPage(known(overview(null, { canSubscribe: true })))
 
       await userEvent.click(screen.getByRole('button', { name: copy.payerEmailChange }))
       const field = screen.getByLabelText(copy.payerEmailInputLabel)
@@ -659,7 +681,7 @@ describe('SubscriptionPage', () => {
     })
 
     it('un mail que no es un mail no sale de la pantalla', async () => {
-      renderPage(overview(null, { canSubscribe: true }))
+      renderPage(known(overview(null, { canSubscribe: true })))
 
       await userEvent.click(screen.getByRole('button', { name: copy.payerEmailChange }))
       const field = screen.getByLabelText(copy.payerEmailInputLabel)
@@ -671,8 +693,8 @@ describe('SubscriptionPage', () => {
       expect(screen.getByText(copy.payerEmailInvalid)).toBeInTheDocument()
     })
 
-    it('si ya hubo un intento, ofrece el mail de ese intento y no el de Google', () => {
-      renderPage(overview(unfinished({ payerEmail: 'otra@hotmail.com' }), { canSubscribe: true }))
+    it('con un intento anterior, ofrece el mail guardado en la cuenta y no el de Google', () => {
+      renderPage(known(overview(unfinished({ payerEmail: 'otra@hotmail.com' }), { canSubscribe: true }), 'otra@hotmail.com'))
 
       expect(screen.getAllByText('otra@hotmail.com', { exact: false }).length).toBeGreaterThan(0)
       expect(screen.queryByText('santi@example.com')).not.toBeInTheDocument()

@@ -190,6 +190,27 @@ public class SchemaUpgradesTests : IDisposable
     }
 
     [Fact]
+    public async Task Deja_la_columna_del_mail_de_Mercado_Pago_en_Users()
+    {
+        await SchemaUpgrades.ApplyAsync(_db.Context);
+
+        Assert.Contains("MercadoPagoEmail", await ColumnsOf("Users"));
+    }
+
+    [Fact]
+    public async Task Agrega_la_columna_del_mail_de_Mercado_Pago_a_una_base_que_no_la_tenia()
+    {
+        // Una base de antes de que se preguntara con qué mail paga cada cuenta: EnsureCreated no
+        // la va a agregar, y sin ella cada lectura de Users falla.
+        await _db.Context.Database.ExecuteSqlRawAsync("ALTER TABLE \"Users\" DROP COLUMN \"MercadoPagoEmail\";");
+        Assert.DoesNotContain("MercadoPagoEmail", await ColumnsOf("Users"));
+
+        await SchemaUpgrades.ApplyAsync(_db.Context);
+
+        Assert.Contains("MercadoPagoEmail", await ColumnsOf("Users"));
+    }
+
+    [Fact]
     public async Task Crea_la_tabla_de_reportes_en_una_base_que_no_la_tenia_y_EF_puede_usarla()
     {
         // Una base de antes de la página de ayuda: la tabla no existe.

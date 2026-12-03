@@ -332,6 +332,42 @@ public sealed class SubscriptionEndpointTests(ApiFactory factory) : IClassFixtur
     }
 
     [Fact]
+    public async Task Sin_el_mail_de_Mercado_Pago_el_checkout_es_400_payer_email_required()
+    {
+        // Una cuenta a la que nunca se le preguntó con qué mail paga. El checkout no lo adivina
+        // con el de Google (muchas veces no es el de Mercado Pago, que rebota el pago en su
+        // página sin avisarnos): pide el dato, y la pantalla abre el cartel que lo pregunta.
+        // Con credenciales, porque la comprobación del proveedor va antes que ésta, y sin
+        // llamada HTTP: el mail falta antes de pedirle nada a Mercado Pago.
+        using var configured = new ApiFactory();
+        configured.Settings["MercadoPago:AccessToken"] = "TEST-token-de-prueba";
+        var (client, _) = configured.CreateAuthenticatedClient();
+
+        var response = await client.PostAsJsonAsync("/api/subscription/checkout", new { deviceId = "device-abc" });
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Equal("payer_email_required", await CodeOf(response));
+    }
+
+    [Fact]
+    public async Task La_vista_general_dice_con_que_mail_de_Mercado_Pago_paga_la_cuenta()
+    {
+        var (client, user) = factory.CreateAuthenticatedClient();
+
+        var before = await ReadJson(await client.GetAsync("/api/subscription"));
+        Assert.Equal(JsonValueKind.Null, before.GetProperty("mercadoPagoEmail").ValueKind);
+
+        using (var db = factory.NewDbContext())
+        {
+            db.Users.Single(item => item.Id == user.Id).MercadoPagoEmail = "ana@hotmail.com";
+            db.SaveChanges();
+        }
+
+        var after = await ReadJson(await client.GetAsync("/api/subscription"));
+        Assert.Equal("ana@hotmail.com", after.GetProperty("mercadoPagoEmail").GetString());
+    }
+
+    [Fact]
     public async Task Sin_proveedor_configurado_el_502_gana_incluso_con_suscripcion_vigente()
     {
         // Documenta el orden de las comprobaciones: primero el proveedor, después el

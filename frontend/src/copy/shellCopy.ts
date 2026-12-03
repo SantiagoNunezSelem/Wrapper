@@ -355,9 +355,15 @@ export const shellCopy = {
       resumeCheckoutCta: 'Terminar el pago',
       /**
        * Mercado Pago solo deja pagar a la cuenta cuyo mail es el del checkout, y cuando no
-       * coincide rebota en su propia página sin avisarnos. Por eso el mail está siempre a
-       * la vista con un "Cambiar" al lado, en la tarjeta del plan y en el pago sin terminar.
+       * coincide rebota en su propia página sin avisarnos. Por eso la primera vez no se
+       * adivina nada con el mail de Google: el botón despliega un cartel que lo pregunta,
+       * vacío y sin autocompletar. Después el mail queda a la vista con un "Cambiar" al
+       * lado, en la tarjeta del plan y en el pago sin terminar.
        */
+      payerEmailAskTitle: 'Tu mail de Mercado Pago',
+      payerEmailAskBody: 'Escribí el mail con el que entrás a Mercado Pago.',
+      payerEmailAskPlaceholder: 'nombre@ejemplo.com',
+      payerEmailAskCta: 'Continuar a Mercado Pago',
       payerEmailContinue: 'Continuar con este mail',
       payerEmailCancel: 'Cancelar',
       payerEmailLabel: 'Vas a pagar con la cuenta de Mercado Pago',
@@ -1017,6 +1023,10 @@ export const shellCopy = {
         'Every checkout opens as {email}, not as whoever is using the app. Clear MercadoPago__TestPayerEmail before taking real payments.',
       testPayerBannerDismiss: 'Dismiss',
       resumeCheckoutCta: 'Finish the payment',
+      payerEmailAskTitle: 'Your Mercado Pago email',
+      payerEmailAskBody: 'Enter the email you use to sign in to Mercado Pago.',
+      payerEmailAskPlaceholder: 'name@example.com',
+      payerEmailAskCta: 'Continue to Mercado Pago',
       payerEmailContinue: 'Continue with this email',
       payerEmailCancel: 'Cancel',
       payerEmailLabel: "You'll pay with the Mercado Pago account",

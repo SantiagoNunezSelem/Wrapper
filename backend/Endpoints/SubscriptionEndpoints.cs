@@ -162,7 +162,7 @@ public static class SubscriptionEndpoints
                     request?.PayerEmail,
                     cancellationToken);
             }
-            catch (SubscriptionConflictException exception) when (exception.Code == "invalid_payer_email")
+            catch (SubscriptionConflictException exception) when (exception.Code is "invalid_payer_email" or "payer_email_required")
             {
                 return Results.Json(
                     new { message = exception.Message, code = exception.Code },
@@ -660,7 +660,8 @@ public static class SubscriptionEndpoints
             [.. events.Select(EventResponse.From)],
             warning,
             cancellation,
-            courtesy ? user.VipUntilUtc : null);
+            courtesy ? user.VipUntilUtc : null,
+            SubscriptionService.KnownPayerEmail(user));
     }
 }
 
@@ -669,7 +670,9 @@ internal sealed record WebhookNotification(string Topic, string? Action, string 
 /// <param name="PayerEmail">
 /// The address of the Mercado Pago account that will pay. Mercado Pago refuses any other
 /// account on the checkout page, so it is asked for rather than assumed from the login.
-/// Null keeps the open checkout's, or the signed-in address.
+/// Null keeps the open checkout's, or the address already known for the account; with
+/// neither the checkout is refused (<c>payer_email_required</c>) rather than opened for
+/// the Google login, which is often not the Mercado Pago account.
 /// </param>
 public sealed record CheckoutRequest(string? DeviceId, string? PayerEmail = null);
 
@@ -977,7 +980,11 @@ public sealed record SubscriptionOverviewResponse(
     CancellationResponse? Cancellation,
     // The end of the Pro an admin gave without a charge, while it runs. Not a
     // subscription: nothing is charged and there is nothing to cancel.
-    DateTime? CourtesyUntilUtc = null);
+    DateTime? CourtesyUntilUtc = null,
+    // The Mercado Pago account this person pays with, when it is known: typed at an earlier
+    // checkout, or carried by a subscription that actually ran. Null means the plan card has
+    // to ask for it before opening a checkout — it never falls back to the Google login.
+    string? MercadoPagoEmail = null);
 
 /// <summary>
 /// The configuration that decides whether payments can complete, next to what has

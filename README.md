@@ -142,13 +142,21 @@ alojada de Mercado Pago a autorizarla:
 
    El `payer_email` **no es un dato de contacto**: Mercado Pago solo deja autorizar el
    preapproval a la cuenta que tiene exactamente ese mail, y a cualquier otra la rebota
-   en su propia página ("Tu e-mail no coincide con el de la suscripción"). Por eso la
-   tarjeta del plan muestra el mail con el que se va a abrir el pago (el de Google por
-   defecto) y deja cambiarlo antes de salir. El mail elegido queda guardado en la fila
-   (`PayerEmail`). Si se pide el checkout con el mismo mail, se retoma el que ya estaba
-   abierto. Si se pide con otro, el anterior se cancela en Mercado Pago y se abre uno
-   nuevo, así nunca hay dos que se puedan pagar a la vez. Un checkout sin terminar
-   también ofrece "Pagar con otro mail" desde el cartel de estado.
+   en su propia página ("Tu e-mail no coincide con el de la suscripción"). Por eso **no se
+   adivina con el mail de Google**: la primera vez, el botón de la tarjeta del plan
+   despliega un cartel que pide el mail de la cuenta de Mercado Pago (vacío, sin
+   autocompletar) y el mismo botón sigue a Mercado Pago con él. El mail queda guardado en
+   la cuenta (`Users.MercadoPagoEmail`) apenas Mercado Pago acepta abrir el checkout, y
+   también en la fila (`PayerEmail`); de ahí en más la tarjeta del plan lo muestra al lado
+   del botón, con un "Cambiar". Una cuenta que ya tuvo una suscripción que corrió (prueba
+   empezada o mes cobrado) hereda el mail de esa suscripción y no ve el cartel: la vista
+   general (`GET /api/subscription`) lo devuelve como `mercadoPagoEmail`. El servidor no
+   tiene último recurso: sin mail en el pedido ni en la cuenta responde
+   `400 payer_email_required` en vez de usar el de Google, y la pantalla abre el cartel.
+   Si se pide el checkout con el mismo mail, se retoma el que ya estaba abierto. Si se
+   pide con otro, el anterior se cancela en Mercado Pago y se abre uno nuevo, así nunca
+   hay dos que se puedan pagar a la vez. Un checkout sin terminar también ofrece "Pagar
+   con otro mail" desde el cartel de estado.
 2. Mercado Pago devuelve el `id` del preapproval y un `init_point`. El id se guarda
    **antes** de mandar a nadie a pagar; el navegador va al `init_point`.
 3. El pagador autoriza en la página de Mercado Pago y el preapproval pasa de `pending` a
@@ -241,8 +249,8 @@ checkout desde el propio sitio de Mercado Pago en vez de por API):
 | Vendedor | `3587267082` | `TESTUSER4000554943837637660` | `eiukCdxpbt` | `267082` |
 
 > **Para ejercitar el checkout entero contra el vendedor de prueba hace falta
-> `MercadoPago:TestPayerEmail`.** El `payer_email` que manda el checkout es, por defecto,
-> el mail de Google del que está logueado, y ése es un pagador *real*: contra un vendedor de prueba
+> `MercadoPago:TestPayerEmail`.** El `payer_email` que manda el checkout es el mail que
+> escribió la persona, y ése es un pagador *real*: contra un vendedor de prueba
 > Mercado Pago lo rechaza con `400 Both payer and collector must be real or test users`.
 > El mail del comprador de prueba es un `@testuser.com` generado, con el que no se puede
 > entrar por Google, así que se pasa por configuración:
@@ -409,7 +417,7 @@ El resto de las claves, directo bajo `MercadoPago`:
 | --- | --- | --- |
 | `FailedPaymentGraceDays` | `3` | Días de acceso tras un cobro rechazado, mientras Mercado Pago reintenta. |
 | `BackUrl` | `http://localhost:5173` | **En producción tiene que ser el origen real del sitio** (`https://vistazo.app`). Mercado Pago rechaza un `back_url` que apunte a localhost, así que con el default el pagador termina en mercadopago.com y nunca vuelve a `/suscripcion` — con lo cual la re-consulta inmediata post-pago no corre. El backend lo avisa al arrancar. |
-| `TestPayerEmail` | *(vacío)* | **Solo para pruebas.** Manda este mail como `payer_email` en vez del usuario logueado, que es la única forma de ejercitar el checkout contra un vendedor de prueba (ver arriba). **En producción tiene que estar vacío**: si no, todos los checkouts se abren a nombre de esa persona. |
+| `TestPayerEmail` | *(vacío)* | **Solo para pruebas.** Manda este mail como `payer_email` en vez del que escribió la persona, que es la única forma de ejercitar el checkout contra un vendedor de prueba (ver arriba). Mientras está puesto la pantalla no pregunta ningún mail y lo escrito no se guarda en la cuenta. **En producción tiene que estar vacío**: si no, todos los checkouts se abren a nombre de esa persona. |
 | `ReconcileIntervalMinutes` | `15` | Cada cuánto corre el reconciliador. `0` lo apaga. |
 | `PendingCheckoutHours` | `48` | Cuánto tiempo un checkout sin terminar se sigue ofreciendo para retomar (y se sigue consultando). Después se da por abandonado. |
 | `ManageUrl` | `https://www.mercadopago.com.ar/subscriptions` | Adónde manda "Cambiar la tarjeta". Mercado Pago **no tiene API** para reemplazar la tarjeta de un preapproval existente: se hace desde la cuenta del pagador, así que la app linkea en vez de fingir un formulario que no puede guardar. |
@@ -424,6 +432,7 @@ historial de cobros y la auditoría.
 | Acción | Endpoint | Qué hace de verdad |
 | --- | --- | --- |
 | Terminar un pago a medias | — (link guardado) | Vuelve al mismo `init_point`. Abrir un checkout nuevo estando uno pendiente **no crea otro**: se retoma, porque dos suscripciones autorizables son dos cobros mensuales. |
+| Elegir la cuenta de Mercado Pago (primera compra) | `POST /api/subscription/checkout` con `payerEmail` | Sin mail guardado, el botón de la tarjeta del plan pide el mail de la cuenta de Mercado Pago antes de abrir nada. Se guarda en la cuenta cuando Mercado Pago acepta el checkout, y desde entonces la compra va directo. |
 | Cambiar la cuenta de Mercado Pago | `POST /api/subscription/checkout` con otro `payerEmail` | Cancela en Mercado Pago el checkout sin terminar y abre uno nuevo a nombre de ese mail. No se ofrece con un cobro en curso. |
 | Sincronizar | `POST /api/subscription/sync` | Relee el preapproval, sus cobros y el `status_detail` del pago que no cerró. Lo dispara la pantalla sola (al volver del checkout, al abrirla y al volver a la pestaña), no un botón. |
 | Cancelar renovación | `POST /api/subscription/cancel` | Cancela en Mercado Pago. **El acceso NO se corta**: se conserva hasta el final del período pago. |

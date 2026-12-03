@@ -305,8 +305,10 @@ export async function getSubscription(token: string): Promise<SubscriptionOvervi
  * is sent back (see `syncSubscription`) or the webhook lands.
  *
  * `payerEmail` is the Mercado Pago account that will pay — the only one Mercado Pago lets
- * through. Left out, the server keeps the open checkout's address or the login's; a
- * different one closes the open checkout and opens a new one for it.
+ * through. Left out, the server keeps the open checkout's address or the one already saved
+ * on the account, and refuses (`payer_email_required`) when it has neither: it no longer
+ * guesses from the login. A different one closes the open checkout and opens a new one for
+ * it, and is kept as the account's own.
  */
 export async function startCheckout(token: string, payerEmail?: string): Promise<CheckoutStart> {
   return request<CheckoutStart>(
