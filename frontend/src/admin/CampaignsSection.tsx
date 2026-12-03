@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react'
 import type { Language } from '../types'
 import type { AdminCopy } from '../copy/adminCopy'
+import { campaignLink } from '../lib/campaign'
 import {
   createAdminCampaign,
   deleteAdminCampaign,
@@ -17,11 +18,6 @@ import { useAdminLoad } from './useAdminLoad'
 type SortKey = 'visits' | 'uniqueVisitors' | 'signups' | 'trials' | 'paid' | 'conversion' | 'revenue'
 
 const conversion = (campaign: AdminCampaign) => (campaign.uniqueVisitors > 0 ? campaign.paid / campaign.uniqueVisitors : 0)
-
-/** El link que va en el QR. El código no cambia nunca: renombrar la campaña no lo toca. */
-export function campaignLink(code: string): string {
-  return `${window.location.origin}/q/${code}`
-}
 
 /**
  * Campañas: un link por folleto (o por tanda), y qué hizo la gente que entró por cada uno —
