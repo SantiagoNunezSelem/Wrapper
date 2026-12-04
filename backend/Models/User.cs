@@ -52,6 +52,15 @@ public sealed class User
     public DateTime? TrialGrantedAtUtc { get; set; }
 
     /// <summary>
+    /// The address of the Mercado Pago account this person pays with, as they typed it.
+    /// Mercado Pago only lets the account whose address a checkout was opened for authorise
+    /// it, and that is often not the Google address they signed in with — so the plan card
+    /// asks for it the first time and it is kept here, to open the next checkout for the
+    /// same account without asking again. Null is an account that was never asked.
+    /// </summary>
+    public string? MercadoPagoEmail { get; set; }
+
+    /// <summary>
     /// Which edition of the terms this account accepted, and when. The edition is the date
     /// the frontend stamps on its text (<c>TERMS_VERSION</c>): an account whose edition is not
     /// the current one is asked again, so changing the terms is changing that date.

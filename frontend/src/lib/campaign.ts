@@ -20,6 +20,11 @@ export function readCampaignPath(pathname: string): string | null {
   return match ? match[1].toLowerCase() : null
 }
 
+/** El link que va en el QR. El código no cambia nunca: renombrar la campaña no lo toca. */
+export function campaignLink(code: string): string {
+  return `${window.location.origin}/q/${code}`
+}
+
 /**
  * Se llama una vez, antes de dibujar la app: si se entró por un link de campaña, guarda el
  * código, cambia la URL a la página principal (conservando lo demás de la URL) y avisa la

@@ -45,9 +45,23 @@ public class SubscriptionServiceTests : IDisposable
             Email = $"{Guid.NewGuid():N}@example.com",
             DisplayName = "Test",
             HasUsedTrial = hasUsedTrial,
+            // Una cuenta que ya dijo con qué mail de Mercado Pago paga: sin uno el checkout se
+            // niega a abrirse (payer_email_required), y cada prueba que no trata del mail
+            // tendría que declararlo. Las que sí tratan de eso usan
+            // CreateUserWithoutMercadoPagoEmail.
+            MercadoPagoEmail = "pagador@example.com",
         };
         user.Subscriptions.AddRange(subscriptions);
         _db.Context.Users.Add(user);
+        _db.Context.SaveChanges();
+        return user;
+    }
+
+    /// <summary>Una cuenta a la que nunca se le preguntó con qué mail de Mercado Pago paga.</summary>
+    private User CreateUserWithoutMercadoPagoEmail(params Subscription[] subscriptions)
+    {
+        var user = CreateUser(subscriptions: subscriptions);
+        user.MercadoPagoEmail = null;
         _db.Context.SaveChanges();
         return user;
     }
@@ -1157,7 +1171,7 @@ public class SubscriptionServiceTests : IDisposable
         // pagador, que muy seguido no es con el que se logueó acá — y ahí es donde una
         // suscripción realmente pagada se queda para siempre en "pendiente".
         Assert.Contains(result.SubscriptionId.ToString(), create.Body);
-        Assert.Contains(user.Email, create.Body);
+        Assert.Contains("\"payer_email\":\"pagador@example.com\"", create.Body);
         Assert.Contains("\"status\":\"pending\"", create.Body);
         // Sin card_token_id: ese es el flujo "authorized", el que devuelve
         // "Card token service not found" cuando el token se generó en otro lado.
@@ -1307,15 +1321,213 @@ public class SubscriptionServiceTests : IDisposable
     }
 
     [Fact]
-    public async Task Sin_mail_elegido_se_usa_el_de_la_cuenta_y_tambien_queda_en_la_fila()
+    public async Task Sin_mail_elegido_se_usa_el_guardado_en_la_cuenta_y_tambien_queda_en_la_fila()
     {
         RouteMercadoPago();
         var user = CreateUser();
 
         await Service().StartCheckoutAsync(user, Context(), null, null, default);
 
-        Assert.Contains(user.Email, CreatePreapprovalRequest().Body);
-        Assert.Equal(user.Email, (await _db.NewContext().Subscriptions.SingleAsync()).PayerEmail);
+        // El de Google no viaja: el mail de la cuenta de Mercado Pago es otro dato, y el que la
+        // persona ya dijo es el que vale.
+        Assert.Contains("\"payer_email\":\"pagador@example.com\"", CreatePreapprovalRequest().Body);
+        Assert.DoesNotContain(user.Email, CreatePreapprovalRequest().Body);
+        Assert.Equal("pagador@example.com", (await _db.NewContext().Subscriptions.SingleAsync()).PayerEmail);
+    }
+
+    [Fact]
+    public async Task Sin_mail_elegido_ni_guardado_no_abre_nada_en_vez_de_usar_el_de_Google()
+    {
+        // El de Google es una mala suposición: muchas veces no es el de Mercado Pago, y un
+        // checkout abierto para él lo rebota Mercado Pago en su propia página sin avisarnos.
+        RouteMercadoPago();
+        var user = CreateUserWithoutMercadoPagoEmail();
+
+        var error = await Assert.ThrowsAsync<SubscriptionConflictException>(() =>
+            Service().StartCheckoutAsync(user, Context(), "device-abc", null, default));
+
+        Assert.Equal("payer_email_required", error.Code);
+        Assert.Empty(_http.Requests);
+        var reread = _db.NewContext();
+        Assert.Equal(0, await reread.Subscriptions.CountAsync());
+        // Tampoco quema la semana gratis: no llegó a abrirse nada.
+        Assert.Equal(0, await reread.TrialClaims.CountAsync());
+    }
+
+    [Fact]
+    public async Task El_mail_elegido_queda_guardado_en_la_cuenta_para_la_proxima_vez()
+    {
+        RouteMercadoPago();
+        var user = CreateUserWithoutMercadoPagoEmail();
+
+        await Service().StartCheckoutAsync(user, Context(), null, "  Otra.Cuenta@Hotmail.com ", default);
+
+        Assert.Equal("otra.cuenta@hotmail.com", (await _db.NewContext().Users.SingleAsync()).MercadoPagoEmail);
+    }
+
+    [Fact]
+    public async Task Un_mail_nuevo_reemplaza_al_guardado()
+    {
+        // Quien se equivocó la primera vez lo corrige con "Cambiar": el siguiente checkout ya
+        // sale para el bueno, sin volver a preguntar.
+        RouteMercadoPago();
+        var user = CreateUser();
+
+        await Service().StartCheckoutAsync(user, Context(), null, "otra@hotmail.com", default);
+
+        Assert.Equal("otra@hotmail.com", (await _db.NewContext().Users.SingleAsync()).MercadoPagoEmail);
+    }
+
+    [Fact]
+    public async Task Si_Mercado_Pago_no_abre_el_checkout_el_mail_no_queda_guardado()
+    {
+        _http.Route(_ => new HttpResponseMessage(HttpStatusCode.BadRequest)
+        {
+            Content = new StringContent(
+                """{"message":"Both payer and collector must be real or test users","status":400}""",
+                Encoding.UTF8,
+                "application/json"),
+        });
+        var user = CreateUserWithoutMercadoPagoEmail();
+
+        await Assert.ThrowsAsync<MercadoPagoException>(() =>
+            Service().StartCheckoutAsync(user, Context(), null, "vendedora@example.com", default));
+
+        Assert.Null((await _db.NewContext().Users.SingleAsync()).MercadoPagoEmail);
+    }
+
+    [Fact]
+    public async Task Retomar_con_el_mismo_mail_tambien_lo_guarda_en_la_cuenta()
+    {
+        // Un intento de antes de que el mail se guardara: su link ya está abierto para ese mail,
+        // y escribirlo de nuevo es la persona diciendo que esa es su cuenta.
+        RouteMercadoPago();
+        var user = CreateUserWithoutMercadoPagoEmail(new Subscription
+        {
+            Status = "pendiente",
+            ExternalSubscriptionId = "pre-1",
+            CheckoutUrl = "https://mp.test/subscribe/pre-1",
+            PayerEmail = "ana@gmail.com",
+        });
+
+        var result = await Service().StartCheckoutAsync(user, Context(), null, "ANA@gmail.com", default);
+
+        Assert.True(result.Resumed);
+        Assert.Equal("ana@gmail.com", (await _db.NewContext().Users.SingleAsync()).MercadoPagoEmail);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Un_checkout_de_antes_de_guardar_el_mail_se_considera_abierto_para_el_de_la_cuenta(bool withTestPayer)
+    {
+        // Esa fila no tiene PayerEmail: se abrió cuando el checkout todavía usaba el mail con el
+        // que la persona había entrado (o el del comprador de prueba), y retomarla con ese mismo
+        // mail no abre otro.
+        RouteMercadoPago();
+        var options = new MercadoPagoOptions
+        {
+            AccessToken = "TEST-1",
+            TestPayerEmail = withTestPayer ? "test_user_9999@testuser.com" : string.Empty,
+        };
+        var user = CreateUser(subscriptions: new Subscription
+        {
+            Status = "pendiente",
+            ExternalSubscriptionId = "pre-1",
+            CheckoutUrl = "https://mp.test/subscribe/pre-1",
+        });
+
+        var result = await Service(options).StartCheckoutAsync(user, Context(), null, withTestPayer ? null : user.Email, default);
+
+        Assert.True(result.Resumed);
+        Assert.Equal(1, await _db.NewContext().Subscriptions.CountAsync());
+    }
+
+    [Fact]
+    public async Task Con_TestPayerEmail_el_mail_elegido_no_se_guarda_en_la_cuenta()
+    {
+        // El mail de un comprador de prueba no puede terminar siendo el de una persona real.
+        RouteMercadoPago();
+        var options = new MercadoPagoOptions { AccessToken = "TEST-1", TestPayerEmail = "test_user_9999@testuser.com" };
+        var user = CreateUserWithoutMercadoPagoEmail();
+
+        await Service(options).StartCheckoutAsync(user, Context(), null, "otra@hotmail.com", default);
+
+        Assert.Null((await _db.NewContext().Users.SingleAsync()).MercadoPagoEmail);
+    }
+
+    [Fact]
+    public async Task Con_TestPayerEmail_el_checkout_abre_sin_pedir_ningun_mail()
+    {
+        RouteMercadoPago();
+        var options = new MercadoPagoOptions { AccessToken = "TEST-1", TestPayerEmail = "test_user_9999@testuser.com" };
+        var user = CreateUserWithoutMercadoPagoEmail();
+
+        await Service(options).StartCheckoutAsync(user, Context(), null, null, default);
+
+        Assert.Contains("test_user_9999@testuser.com", CreatePreapprovalRequest().Body);
+    }
+
+    [Fact]
+    public async Task Una_cuenta_que_ya_corrio_una_suscripcion_la_reabre_con_el_mail_de_esa_suscripcion()
+    {
+        // Las que pagaron antes de que el mail se guardara no ven el cartel: el de esa
+        // suscripción ya demostró que anda.
+        RouteMercadoPago();
+        var user = CreateUserWithoutMercadoPagoEmail(new Subscription
+        {
+            Status = "cancelada",
+            PayerEmail = "vieja@hotmail.com",
+            LastPaymentAtUtc = DateTime.UtcNow.AddDays(-60),
+            NextBillingAtUtc = DateTime.UtcNow.AddDays(-30),
+        });
+
+        await Service().StartCheckoutAsync(user, Context(), null, null, default);
+
+        Assert.Contains("\"payer_email\":\"vieja@hotmail.com\"", CreatePreapprovalRequest().Body);
+    }
+
+    [Fact]
+    public void KnownPayerEmail_prefiere_el_guardado_sobre_el_de_una_suscripcion()
+    {
+        var user = new User { Email = "google@example.com", MercadoPagoEmail = "guardado@hotmail.com" };
+        user.Subscriptions.Add(new Subscription { PayerEmail = "vieja@hotmail.com", LastPaymentAtUtc = DateTime.UtcNow.AddDays(-40) });
+
+        Assert.Equal("guardado@hotmail.com", SubscriptionService.KnownPayerEmail(user));
+    }
+
+    [Fact]
+    public void KnownPayerEmail_sin_guardado_usa_el_de_la_ultima_suscripcion_que_corrio()
+    {
+        var user = new User { Email = "google@example.com" };
+        user.Subscriptions.Add(new Subscription
+        {
+            PayerEmail = "primera@hotmail.com",
+            LastPaymentAtUtc = DateTime.UtcNow.AddDays(-90),
+            CreatedAtUtc = DateTime.UtcNow.AddDays(-100),
+        });
+        user.Subscriptions.Add(new Subscription
+        {
+            PayerEmail = "segunda@hotmail.com",
+            TrialEndsAtUtc = DateTime.UtcNow.AddDays(-20),
+            CreatedAtUtc = DateTime.UtcNow.AddDays(-27),
+        });
+
+        Assert.Equal("segunda@hotmail.com", SubscriptionService.KnownPayerEmail(user));
+    }
+
+    [Fact]
+    public void KnownPayerEmail_no_cree_en_lo_que_nunca_se_verifico()
+    {
+        // Un intento que nunca cobró ni empezó la prueba puede traer el mail de Google que nadie
+        // revisó (los de antes de que se preguntara); una fila simulada no tiene pagador, y una
+        // sin mail no dice nada.
+        var user = new User { Email = "google@example.com" };
+        user.Subscriptions.Add(new Subscription { Status = "pendiente", PayerEmail = "google@example.com" });
+        user.Subscriptions.Add(new Subscription { PayerEmail = "simulada@example.com", IsDevSimulated = true, LastPaymentAtUtc = DateTime.UtcNow });
+        user.Subscriptions.Add(new Subscription { PayerEmail = " ", LastPaymentAtUtc = DateTime.UtcNow });
+
+        Assert.Null(SubscriptionService.KnownPayerEmail(user));
     }
 
     [Fact]

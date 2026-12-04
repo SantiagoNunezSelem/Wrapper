@@ -6,6 +6,7 @@ import { ErrorBanner } from '../../components/ErrorBanner'
 import { FreeUnlockConfirm } from '../../components/FreeUnlockConfirm'
 import { LoadingOverlay } from '../../components/LoadingOverlay'
 import { LockedPanel } from '../../components/LockedPanel'
+import { MailHelpDialogContext } from '../../components/mailHelpDialog'
 import { RecaptchaChallenge } from '../../components/RecaptchaChallenge'
 import { RecaptchaNotice } from '../../components/RecaptchaNotice'
 import { RenameDialog } from '../../components/RenameDialog'
@@ -16,6 +17,7 @@ import { useEditableWordCloud } from '../../components/useEditableWordCloud'
 import { VipUnlockPopover } from '../../components/VipUnlockPopover'
 import type { Vistazo } from '../../app/useVistazo'
 import type { MetricCard } from '../../types'
+import { MailHelpSheet } from './MailHelpSheet'
 import { MetricList } from './MetricList'
 import { MetricSheet } from './MetricSheet'
 import { MobileDrawer } from './MobileDrawer'
@@ -63,6 +65,16 @@ type MobileView = MobileTab
  * qué métrica se está mirando.
  */
 export function MobileShell({ vistazo }: { vistazo: Vistazo }) {
+  return (
+    // La ayuda del mail de Mercado Pago, que se abre desde el campo del plan, acá es una hoja
+    // inferior: el default (el modal de desktop) no va con un teléfono.
+    <MailHelpDialogContext.Provider value={MailHelpSheet}>
+      <MobileShellContent vistazo={vistazo} />
+    </MailHelpDialogContext.Provider>
+  )
+}
+
+function MobileShellContent({ vistazo }: { vistazo: Vistazo }) {
   const {
     language,
     setLanguage,

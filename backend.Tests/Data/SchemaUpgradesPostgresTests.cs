@@ -157,4 +157,15 @@ public class SchemaUpgradesPostgresTests
         Assert.Contains(SchemaUpgrades.PostgresStatements, statement => statement.Contains("CREATE TABLE IF NOT EXISTS \"Campaigns\"", StringComparison.Ordinal));
         Assert.Contains(SchemaUpgrades.PostgresStatements, statement => statement.Contains("CREATE TABLE IF NOT EXISTS \"CampaignVisits\"", StringComparison.Ordinal));
     }
+
+    [Fact]
+    public void La_sentencia_del_mail_de_Mercado_Pago_cubre_lo_que_el_modelo_agrego()
+    {
+        // Users se lee en cada request y en el arranque: sin esta sentencia, una base de producción
+        // que ya tiene sus tablas no recibe la columna y el deploy se cae en la primera lectura.
+        Assert.Contains("\"MercadoPagoEmail\" character varying(320)", EfTableBody("Users"));
+        Assert.Contains(
+            SchemaUpgrades.PostgresStatements,
+            statement => statement.Contains("ALTER TABLE \"Users\" ADD COLUMN IF NOT EXISTS \"MercadoPagoEmail\"", StringComparison.Ordinal));
+    }
 }

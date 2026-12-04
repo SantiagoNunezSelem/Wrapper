@@ -85,7 +85,9 @@ public sealed class SubscriptionService(
     /// </summary>
     /// <param name="payerEmail">
     /// The Mercado Pago account the person says they will pay with. Null keeps whatever
-    /// the open checkout was created for, or the signed-in address when there is none.
+    /// the open checkout was created for, or the address already known for the account;
+    /// with neither the checkout is refused (<c>payer_email_required</c>) instead of being
+    /// opened for the Google login, which is often not the Mercado Pago account.
     /// </param>
     public async Task<CheckoutResult> StartCheckoutAsync(
         User user,
@@ -125,11 +127,20 @@ public sealed class SubscriptionService(
         // very real chance of two monthly charges.
         if (FindResumableCheckout(user) is { CheckoutUrl: { Length: > 0 } resumeUrl } resumable)
         {
-            var openedFor = resumable.PayerEmail ?? PayerEmailFor(user, null);
+            // A row from before the address was stored was opened for the signed-in one,
+            // which was all checkout defaulted to then.
+            var openedFor = resumable.PayerEmail ?? OpenedForBeforeItWasStored(user);
 
             if (requestedPayerEmail is null ||
                 string.Equals(PayerEmailFor(user, requestedPayerEmail), openedFor, StringComparison.OrdinalIgnoreCase))
             {
+                // Typing the address the open checkout already carries still says whose
+                // account is theirs.
+                if (RememberPayerEmail(user, requestedPayerEmail))
+                {
+                    await db.SaveChangesAsync(cancellationToken);
+                }
+
                 return new CheckoutResult(
                     resumable.Status,
                     resumable.Id,
@@ -158,6 +169,13 @@ public sealed class SubscriptionService(
                 "Mercado Pago is still processing a payment for this account.");
         }
 
+        // The one place the address can be missing: a new checkout has to know whose account
+        // will pay, and the signed-in Google address is a bad guess — often not the Mercado
+        // Pago one, which opened checkouts nobody could authorise. The screen asks first, and
+        // a request that still arrives without one (a tab from before that) is refused here
+        // instead of defaulted.
+        var payerEmailForCheckout = PayerEmailFor(user, requestedPayerEmail);
+
         var eligibility = await trialEligibility.EvaluateAsync(user, http, deviceId, cancellationToken);
 
         // Built but not tracked yet: a half-built row must not be written before Mercado
@@ -172,7 +190,7 @@ public sealed class SubscriptionService(
             Amount = _options.Plan.TransactionAmountArs,
             CurrencyId = MercadoPagoPlanOptions.CurrencyId,
             TrialWasApplied = eligibility.IsEligible,
-            PayerEmail = PayerEmailFor(user, requestedPayerEmail),
+            PayerEmail = payerEmailForCheckout,
         };
 
         var redirectUrl = await OpenProviderCheckoutAsync(subscription, eligibility.IsEligible, cancellationToken);
@@ -181,6 +199,12 @@ public sealed class SubscriptionService(
 
         db.Subscriptions.Add(subscription);
         user.Subscriptions.Add(subscription);
+
+        // The link is open, so the address is kept as the account's own: the next checkout
+        // opens for it without asking, and the screen keeps it next to the button with a
+        // "Cambiar" — whether it was the right account is something only Mercado Pago's own
+        // page says. An address Mercado Pago refuses to open a checkout for never gets here.
+        RememberPayerEmail(user, requestedPayerEmail);
 
         // Burned here, not on conversion: an abandoned checkout still consumes the offer,
         // the conservative direction (see TrialEligibilityService.Claim).
@@ -243,12 +267,65 @@ public sealed class SubscriptionService(
     /// <summary>
     /// The address a checkout is opened for. <c>MercadoPago:TestPayerEmail</c> wins over
     /// everything, because against a test seller no other payer is accepted at all; then
-    /// the one the person typed; then the one they signed in with, which is what most
-    /// people also use for Mercado Pago.
+    /// the one the person typed; then the one already known for the account. There is no
+    /// last resort: the Google login is not a guess worth opening a checkout on, so with
+    /// nothing else the checkout is refused and the screen asks.
     /// </summary>
     private string PayerEmailFor(User user, string? chosen) =>
         !string.IsNullOrWhiteSpace(_options.TestPayerEmail) ? _options.TestPayerEmail
-        : chosen ?? user.Email;
+        : chosen
+          ?? KnownPayerEmail(user)
+          ?? throw new SubscriptionConflictException(
+              "payer_email_required",
+              "Mercado Pago needs the email of the account that will pay.");
+
+    /// <summary>
+    /// The Mercado Pago address this person is known to pay with, when there is one: what
+    /// they typed at their last checkout or, for an account that paid before that was kept,
+    /// the address on a subscription that actually ran (a free week that started, or a
+    /// month that was charged). A row that never got past "pendiente" proves nothing — it
+    /// may carry the Google address nobody ever checked, which is the very guess this
+    /// replaces.
+    /// </summary>
+    internal static string? KnownPayerEmail(User user) =>
+        !string.IsNullOrWhiteSpace(user.MercadoPagoEmail)
+            ? user.MercadoPagoEmail
+            : user.Subscriptions
+                .Where(item =>
+                    !item.IsDevSimulated &&
+                    !string.IsNullOrWhiteSpace(item.PayerEmail) &&
+                    (item.TrialEndsAtUtc is not null || item.LastPaymentAtUtc is not null))
+                .OrderByDescending(item => item.CreatedAtUtc)
+                .Select(item => item.PayerEmail)
+                .FirstOrDefault();
+
+    /// <summary>
+    /// Keeps a typed address as the account's own, so the next checkout opens for it
+    /// without asking. Not while <c>MercadoPago:TestPayerEmail</c> is set: then whatever was
+    /// typed is ignored, and a test payer's address must never end up as a real person's.
+    /// </summary>
+    /// <returns>Whether the account changed and needs saving.</returns>
+    private bool RememberPayerEmail(User user, string? requestedPayerEmail)
+    {
+        if (requestedPayerEmail is null ||
+            !string.IsNullOrWhiteSpace(_options.TestPayerEmail) ||
+            string.Equals(user.MercadoPagoEmail, requestedPayerEmail, StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        user.MercadoPagoEmail = requestedPayerEmail;
+        user.UpdatedAtUtc = DateTime.UtcNow;
+        return true;
+    }
+
+    /// <summary>
+    /// Who a checkout row without a stored address was opened for: the test payer when one
+    /// is configured, otherwise the signed-in address — all that checkout defaulted to
+    /// before the address was kept per attempt.
+    /// </summary>
+    private string OpenedForBeforeItWasStored(User user) =>
+        !string.IsNullOrWhiteSpace(_options.TestPayerEmail) ? _options.TestPayerEmail : user.Email;
 
     /// <summary>
     /// Trims and lower-cases a typed payer address, or refuses it. Blank means "not

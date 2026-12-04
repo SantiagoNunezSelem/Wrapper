@@ -74,6 +74,27 @@ public sealed class MercadoPagoFlowTests
     }
 
     [Fact]
+    public async Task El_mail_del_checkout_queda_en_la_cuenta_y_la_vista_general_lo_devuelve()
+    {
+        using var factory = new PaymentFactory();
+        var (client, user) = factory.CreateAuthenticatedClient();
+
+        var before = await client.GetFromJsonAsync<JsonElement>("/api/subscription");
+        Assert.Equal(JsonValueKind.Null, before.GetProperty("mercadoPagoEmail").ValueKind);
+
+        (await client.PostAsJsonAsync("/api/subscription/checkout", new { payerEmail = " Payer@Example.com " })).EnsureSuccessStatusCode();
+
+        using (var db = factory.NewDbContext())
+        {
+            Assert.Equal("payer@example.com", db.Users.Single(item => item.Id == user.Id).MercadoPagoEmail);
+        }
+
+        // La pantalla lo recibe al volver de Mercado Pago, y es lo que se muestra al lado del botón.
+        var after = await client.GetFromJsonAsync<JsonElement>("/api/subscription");
+        Assert.Equal("payer@example.com", after.GetProperty("mercadoPagoEmail").GetString());
+    }
+
+    [Fact]
     public async Task Primer_pago_rechazado_sin_trial_no_regala_Pro()
     {
         using var factory = new PaymentFactory();

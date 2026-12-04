@@ -59,6 +59,7 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
             entity.Property(item => item.AvatarUrl).HasMaxLength(1000);
             entity.Property(item => item.PreferredLanguage).HasMaxLength(10);
             entity.Property(item => item.TermsVersion).HasMaxLength(20);
+            entity.Property(item => item.MercadoPagoEmail).HasMaxLength(320);
             entity.HasIndex(item => item.CampaignId);
         });
 

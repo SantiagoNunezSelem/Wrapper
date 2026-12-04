@@ -233,6 +233,11 @@ export interface SubscriptionOverview {
   /** The end of the Pro an admin gave without a charge, while it runs. Not a subscription:
    * nothing is charged and there is nothing to cancel. */
   courtesyUntilUtc?: string | null
+  /** The Mercado Pago account this person pays with, when the server knows it: typed at an
+   * earlier checkout, or carried by a subscription that actually ran. Null means the plan
+   * card asks for it before opening a checkout — it never falls back to the Google login.
+   * Optional because an API older than the field does not send it. */
+  mercadoPagoEmail?: string | null
 }
 
 /**

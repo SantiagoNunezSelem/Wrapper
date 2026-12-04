@@ -5,6 +5,8 @@ import { formatMoney, formatTrialLength, planOffersTrial } from '../lib/format'
 import { isPlausibleEmail } from '../lib/payerEmail'
 import { checkoutErrorMessage } from '../lib/paymentReasons'
 import type { SubscriptionPlan } from '../types'
+import { MailHelpButton } from './MailHelpButton'
+import type { MailHelpCopy } from './mailHelpDialog'
 import { PlanExamples, type PlanExamplesProps } from './PlanExamples'
 
 export interface PlanPurchaseFlowCopy {
@@ -30,6 +32,14 @@ export interface PlanPurchaseFlowCopy {
   payerEmailHint: string
   payerEmailInvalid: string
   payerEmailCancel: string
+  /** The panel of the first purchase, while nobody has said yet which account pays. */
+  payerEmailAskTitle: string
+  payerEmailAskBody: string
+  payerEmailAskPlaceholder: string
+  payerEmailAskCta: string
+  /** The «?» inside the address fields: what it says, and the video it opens. */
+  payerEmailHelp: string
+  mailHelp: MailHelpCopy
   buyCta: string
   buyTrialCta: string
   trialUnavailable: string
@@ -40,6 +50,33 @@ export interface PlanPurchaseFlowCopy {
   /** By the code the server answers with when a checkout does not open. */
   checkoutErrors: Record<string, string>
 }
+
+/**
+ * What the address row is doing: nothing (it shows the known address, or nothing at all),
+ * asking for it because this is the first purchase, or changing a known one.
+ */
+type EmailMode = 'closed' | 'asking' | 'editing'
+
+/**
+ * The address fields never autofill. The browser's idea of "your email" is the Google one —
+ * the very address that is so often not the Mercado Pago account — and offering it is how
+ * the wrong one got pressed through. `type="text"` with `inputMode="email"` keeps the email
+ * keyboard on a phone without the browser treating the field as an email field. No browser
+ * promises to honour `autocomplete="off"`, so the name is a neutral one and the password
+ * managers are told to stay out as well.
+ */
+const NO_AUTOFILL = {
+  type: 'text',
+  inputMode: 'email',
+  autoComplete: 'off',
+  autoCapitalize: 'off',
+  autoCorrect: 'off',
+  spellCheck: false,
+  name: 'mp-account',
+  maxLength: 320,
+  'data-1p-ignore': true,
+  'data-lpignore': 'true',
+} as const
 
 /**
  * The plan card plus its "buy" button. Used both by the full `/suscripcion` page (inside
@@ -54,9 +91,12 @@ export interface PlanPurchaseFlowCopy {
  *
  * The one thing asked before leaving is which Mercado Pago account will pay. Mercado Pago
  * only lets the account whose address the checkout was opened for authorise it, and it
- * turns everyone else away on its own page with no way back. The address is shown
- * already filled in, so the many people whose Mercado Pago is their Google address just
- * press the button; the rest change it here instead of finding out there.
+ * turns everyone else away on its own page with no way back. So nothing is guessed from
+ * the Google login: the first time, the button opens a small panel that asks for the
+ * address (empty, never autofilled) and the same button goes on to Mercado Pago with it.
+ * From then on the address the account already has sits next to the button with a
+ * "Cambiar", and a checkout the person walked away from shows it again, so a typo is put
+ * right here instead of found out over there.
  */
 export function PlanPurchaseFlow({
   copy,
@@ -72,8 +112,10 @@ export function PlanPurchaseFlow({
   copy: PlanPurchaseFlowCopy
   token: string
   locale: string
-  /** Pre-filled address; see `defaultPayerEmail`. */
-  payerEmail: string
+  /** The Mercado Pago account this person pays with, when it is known (see
+   * `defaultPayerEmail`). Null means nobody has said yet: the first press of the button
+   * asks instead of buying. */
+  payerEmail: string | null
   /** `MercadoPago:TestPayerEmail` is set: the server ignores anything typed, so no field. */
   payerEmailLocked: boolean
   plan: SubscriptionPlan | null
@@ -86,11 +128,12 @@ export function PlanPurchaseFlow({
   const [error, setError] = useState('')
   const [isRedirecting, setIsRedirecting] = useState(false)
   // Only what the person typed is state; until then the prop is shown, so an overview
-  // that arrives after the first render still fills in the right address.
+  // that arrives after the first render still fills in the right address. The panel that
+  // asks never shows the prop: whatever is in it was typed there.
   const [typedEmail, setTypedEmail] = useState<string | null>(null)
-  const [isEditingEmail, setIsEditingEmail] = useState(false)
+  const [emailMode, setEmailMode] = useState<EmailMode>('closed')
   const [emailError, setEmailError] = useState('')
-  const email = typedEmail ?? payerEmail
+  const email = typedEmail ?? (emailMode === 'asking' ? '' : (payerEmail ?? ''))
   // Sin días de prueba en el plan no se habla de la prueba, aunque el backend la dé por
   // disponible o diga por qué no.
   const trialOffered = planOffersTrial(plan)
@@ -101,12 +144,29 @@ export function PlanPurchaseFlow({
   const [openWindowUrl, setOpenWindowUrl] = useState<string | null>(null)
   const inWindow = prefersCheckoutWindow()
 
+  function closeEmailField() {
+    setEmailMode('closed')
+    setTypedEmail(null)
+    setEmailError('')
+  }
+
   async function handleBuy() {
     const chosen = email.trim()
-    if (!payerEmailLocked && !isPlausibleEmail(chosen)) {
-      setIsEditingEmail(true)
-      setEmailError(copy.payerEmailInvalid)
-      return
+
+    if (!payerEmailLocked) {
+      // Nobody has said which Mercado Pago account pays, and the Google login is a poor
+      // guess for it: the first press asks, and the same button goes on to Mercado Pago
+      // once there is an address.
+      if (chosen === '' && emailMode === 'closed') {
+        setEmailMode('asking')
+        return
+      }
+
+      if (!isPlausibleEmail(chosen)) {
+        setEmailMode((mode) => (mode === 'closed' ? 'editing' : mode))
+        setEmailError(copy.payerEmailInvalid)
+        return
+      }
     }
 
     setIsRedirecting(true)
@@ -118,14 +178,23 @@ export function PlanPurchaseFlow({
         initPoint = (await startCheckout(token, payerEmailLocked ? undefined : chosen)).initPoint
         return initPoint
       })
+      // Opened: the address now lives on the account, and from here on it is the line next
+      // to the button instead of a panel.
+      setEmailMode('closed')
+      setEmailError('')
       if (where === 'window') {
         setOpenWindowUrl(initPoint)
         setIsRedirecting(false)
       }
     } catch (caught) {
       if (caught instanceof ApiError && caught.code === 'invalid_payer_email') {
-        setIsEditingEmail(true)
+        setEmailMode((mode) => (mode === 'closed' ? 'editing' : mode))
         setEmailError(copy.payerEmailInvalid)
+      } else if (caught instanceof ApiError && caught.code === 'payer_email_required' && !payerEmailLocked) {
+        // The server has no address for this account — what the screen believed was out of
+        // date — so it asks, the same way the first press does.
+        setTypedEmail(null)
+        setEmailMode('asking')
       } else {
         setError(checkoutErrorMessage(copy.checkoutErrors, copy.genericError, caught))
       }
@@ -166,24 +235,37 @@ export function PlanPurchaseFlow({
 
       {plan?.providerConfigured ? (
         <>
-          <PayerEmailPicker
-            copy={copy}
-            email={email}
-            isEditing={isEditingEmail}
-            locked={payerEmailLocked}
-            error={emailError}
-            disabled={isRedirecting || openWindowUrl !== null}
-            onEdit={() => setIsEditingEmail(true)}
-            onChange={(value) => {
-              setTypedEmail(value)
-              setEmailError('')
-            }}
-            onCancelEdit={() => {
-              setIsEditingEmail(false)
-              setTypedEmail(null)
-              setEmailError('')
-            }}
-          />
+          {emailMode === 'asking' ? (
+            <PayerEmailAsk
+              copy={copy}
+              value={email}
+              error={emailError}
+              disabled={isRedirecting}
+              onChange={(value) => {
+                setTypedEmail(value)
+                setEmailError('')
+              }}
+              onSubmit={() => void handleBuy()}
+              onCancel={closeEmailField}
+            />
+          ) : payerEmailLocked || email !== '' || emailMode === 'editing' ? (
+            // Also while editing with the field emptied: clearing a known address to type
+            // another one must not make the field disappear from under the cursor.
+            <PayerEmailPicker
+              copy={copy}
+              email={email}
+              isEditing={emailMode === 'editing'}
+              locked={payerEmailLocked}
+              error={emailError}
+              disabled={isRedirecting || openWindowUrl !== null}
+              onEdit={() => setEmailMode('editing')}
+              onChange={(value) => {
+                setTypedEmail(value)
+                setEmailError('')
+              }}
+              onCancelEdit={closeEmailField}
+            />
+          ) : null}
 
           {openWindowUrl ? (
             <div className="plan-window-wait" role="status">
@@ -201,11 +283,19 @@ export function PlanPurchaseFlow({
               <button type="button" className="primary-button plan-card-cta" onClick={handleBuy} disabled={isRedirecting}>
                 {isRedirecting
                   ? copy.redirecting
-                  : showTrial && plan
-                    ? copy.buyTrialCta.replace('{trial}', formatTrialLength(plan.trialFrequency, plan.trialFrequencyType, locale))
-                    : copy.buyCta}
+                  : emailMode === 'asking'
+                    ? copy.payerEmailAskCta
+                    : showTrial && plan
+                      ? copy.buyTrialCta.replace('{trial}', formatTrialLength(plan.trialFrequency, plan.trialFrequencyType, locale))
+                      : copy.buyCta}
               </button>
-              <p className="plan-card-hint">{inWindow ? copy.checkoutHintWindow : copy.checkoutHintRedirect}</p>
+              {emailMode === 'asking' ? (
+                <button type="button" className="plan-ask-cancel" onClick={closeEmailField} disabled={isRedirecting}>
+                  {copy.payerEmailCancel}
+                </button>
+              ) : (
+                <p className="plan-card-hint">{inWindow ? copy.checkoutHintWindow : copy.checkoutHintRedirect}</p>
+              )}
             </>
           )}
         </>
@@ -226,7 +316,13 @@ export function PlanPurchaseFlow({
 
 type PayerEmailCopy = Pick<
   PlanPurchaseFlowCopy,
-  'payerEmailLabel' | 'payerEmailChange' | 'payerEmailInputLabel' | 'payerEmailHint' | 'payerEmailCancel'
+  | 'payerEmailLabel'
+  | 'payerEmailChange'
+  | 'payerEmailInputLabel'
+  | 'payerEmailHint'
+  | 'payerEmailCancel'
+  | 'payerEmailHelp'
+  | 'mailHelp'
 >
 
 /**
@@ -285,6 +381,79 @@ export function PayerEmailPicker({
   )
 }
 
+/**
+ * The first purchase's panel: it opens in the slot the line above takes afterwards, so the
+ * card does not rearrange itself the second time. Short on purpose — what it is, and what
+ * to put in it — and empty, because the only address the app could fill in is the wrong one
+ * often enough to be worse than a blank.
+ *
+ * It has no button of its own: the one under it, which turned into "Continuar a Mercado
+ * Pago", is the way on. Enter does the same, and Escape closes the panel without closing
+ * the popover it may be sitting in.
+ */
+function PayerEmailAsk({
+  copy,
+  value,
+  error,
+  disabled,
+  onChange,
+  onSubmit,
+  onCancel,
+}: {
+  copy: Pick<
+    PlanPurchaseFlowCopy,
+    'payerEmailAskTitle' | 'payerEmailAskBody' | 'payerEmailAskPlaceholder' | 'payerEmailHelp' | 'mailHelp'
+  >
+  value: string
+  error: string
+  disabled: boolean
+  onChange: (value: string) => void
+  onSubmit: () => void
+  onCancel: () => void
+}) {
+  const id = useId()
+
+  return (
+    <div className="plan-ask">
+      <label className="plan-ask-title" htmlFor={id}>
+        {copy.payerEmailAskTitle}
+      </label>
+      <p className="plan-ask-body" id={`${id}-body`}>
+        {copy.payerEmailAskBody}
+      </p>
+      <div className="plan-field">
+        <input
+          {...NO_AUTOFILL}
+          id={id}
+          className="word-search-input"
+          value={value}
+          placeholder={copy.payerEmailAskPlaceholder}
+          onChange={(event) => onChange(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === 'Enter') {
+              event.preventDefault()
+              onSubmit()
+            } else if (event.key === 'Escape') {
+              event.stopPropagation()
+              onCancel()
+            }
+          }}
+          autoFocus
+          disabled={disabled}
+          aria-invalid={error ? true : undefined}
+          aria-describedby={error ? `${id}-error ${id}-body` : `${id}-body`}
+        />
+        <MailHelpButton label={copy.payerEmailHelp} copy={copy.mailHelp} />
+      </div>
+      {error ? (
+        <span id={`${id}-error`} className="plan-payer-field-error" role="alert">
+          {error}
+        </span>
+      ) : null}
+    </div>
+  )
+}
+
 function PayerEmailField({
   copy,
   value,
@@ -312,20 +481,20 @@ function PayerEmailField({
           {copy.payerEmailCancel}
         </button>
       </div>
-      <input
-        id={id}
-        type="email"
-        className="word-search-input"
-        value={value}
-        onChange={(event) => onChange(event.target.value)}
-        autoComplete="email"
-        inputMode="email"
-        maxLength={320}
-        autoFocus
-        disabled={disabled}
-        aria-invalid={error ? true : undefined}
-        aria-describedby={error ? `${id}-error ${id}-hint` : `${id}-hint`}
-      />
+      <div className="plan-field">
+        <input
+          {...NO_AUTOFILL}
+          id={id}
+          className="word-search-input"
+          value={value}
+          onChange={(event) => onChange(event.target.value)}
+          autoFocus
+          disabled={disabled}
+          aria-invalid={error ? true : undefined}
+          aria-describedby={error ? `${id}-error ${id}-hint` : `${id}-hint`}
+        />
+        <MailHelpButton label={copy.payerEmailHelp} copy={copy.mailHelp} />
+      </div>
       {error ? (
         <span id={`${id}-error`} className="plan-payer-field-error" role="alert">
           {error}

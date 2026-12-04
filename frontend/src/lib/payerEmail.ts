@@ -1,18 +1,17 @@
 import type { SubscriptionOverview, UserProfile } from '../types'
 
 /**
- * The address a new checkout would be opened for, before anyone changes it: the forced
- * test payer, then the one an unfinished checkout already used (so a retry offers the
- * same account back), then the Google login — which is what most people also use for
- * Mercado Pago.
+ * The address a new checkout would be opened for, when there is one: the forced test payer,
+ * or the Mercado Pago account this person already said they pay with (the server keeps it,
+ * see `overview.mercadoPagoEmail`).
+ *
+ * Never the Google login. That was the default once, and it is the wrong guess often
+ * enough — Mercado Pago only lets the account whose address the checkout was opened for
+ * pay it, and turns everyone else away on its own page — so with nothing known this is null
+ * and the plan card asks before opening anything.
  */
-export function defaultPayerEmail(user: UserProfile, overview: SubscriptionOverview | null): string {
-  const current = overview?.current
-  return (
-    user.checkoutTestPayerEmail ??
-    (current?.status === 'pendiente' ? current.payerEmail : null) ??
-    user.email
-  )
+export function defaultPayerEmail(user: UserProfile, overview: SubscriptionOverview | null): string | null {
+  return user.checkoutTestPayerEmail ?? overview?.mercadoPagoEmail ?? null
 }
 
 /** Only "does this look like an address" — which accounts exist is Mercado Pago's to say. */

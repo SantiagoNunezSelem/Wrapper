@@ -405,6 +405,13 @@ public static class SchemaUpgrades
         await AddColumnIfMissingAsync(db, "Users", "TermsVersion", "TEXT NULL", cancellationToken);
         await AddColumnIfMissingAsync(db, "Users", "TermsAcceptedAtUtc", "TEXT NULL", cancellationToken);
 
+        // ---------------------------------------------------------------------
+        // The Mercado Pago account a person pays with: additive. A null address is
+        // exactly an account that was never asked, which is every account before this.
+        // ---------------------------------------------------------------------
+
+        await AddColumnIfMissingAsync(db, "Users", "MercadoPagoEmail", "TEXT NULL", cancellationToken);
+
         foreach (var statement in new[]
                  {
                      """
@@ -635,6 +642,10 @@ public static class SchemaUpgrades
         );
         """,
         """CREATE UNIQUE INDEX IF NOT EXISTS "IX_AiProfileResults_UserId_SourceHash_Language_PersonId" ON "AiProfileResults" ("UserId", "SourceHash", "Language", "PersonId");""",
+
+        // The Mercado Pago account a person pays with. Users is read on every request and at
+        // startup, so a column the database does not have takes the whole deploy down.
+        """ALTER TABLE "Users" ADD COLUMN IF NOT EXISTS "MercadoPagoEmail" character varying(320);""",
 
         // QR campaigns: which campaign brought an account, the campaigns and their visits.
         """ALTER TABLE "Users" ADD COLUMN IF NOT EXISTS "CampaignId" uuid;""",
