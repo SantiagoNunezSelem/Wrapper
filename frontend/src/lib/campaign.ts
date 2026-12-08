@@ -20,6 +20,40 @@ export function readCampaignPath(pathname: string): string | null {
   return match ? match[1].toLowerCase() : null
 }
 
+/** Un código suelto: 4 a 16 letras o números, igual que lo valida el servidor. */
+const bareCodePattern = /^[a-z0-9]{4,16}$/i
+
+/** El path de lo que se pegó como link: con o sin `https://`, o ya el `/q/...` solo. */
+function pathnameOf(text: string): string | null {
+  const url = text.startsWith('/')
+    ? `https://sitio.invalid${text}`
+    : /^[a-z][a-z\d+.-]*:\/\//i.test(text)
+      ? text
+      : `https://${text}`
+
+  try {
+    return new URL(url).pathname
+  } catch {
+    return null
+  }
+}
+
+/**
+ * El código de un link de campaña que ya anda por ahí —el de un QR impreso—, tal como lo
+ * pega quien lo registra o como lo lee un lector de QR: el link entero (con o sin
+ * `https://`, con lo que le hayan agregado después del `?`), el path `/q/ab3k9x` o el
+ * código solo. Devuelve null si ahí no hay ninguno.
+ */
+export function parseCampaignCode(input: string): string | null {
+  const text = input.trim()
+  if (bareCodePattern.test(text)) {
+    return text.toLowerCase()
+  }
+
+  const pathname = pathnameOf(text)
+  return pathname ? readCampaignPath(pathname) : null
+}
+
 /** El link que va en el QR. El código no cambia nunca: renombrar la campaña no lo toca. */
 export function campaignLink(code: string): string {
   return `${window.location.origin}/q/${code}`

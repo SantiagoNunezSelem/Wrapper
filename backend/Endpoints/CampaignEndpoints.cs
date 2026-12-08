@@ -33,7 +33,7 @@ public static class CampaignEndpoints
             await campaigns.GetUsersAsync(id, cancellationToken) is { } users ? Results.Ok(users) : Results.NotFound());
 
         group.MapPost("", async (
-            CampaignTitleRequest request,
+            CampaignCreateRequest request,
             System.Security.Claims.ClaimsPrincipal principal,
             CampaignService campaigns,
             AdminAuditService audit,
@@ -44,9 +44,38 @@ public static class CampaignEndpoints
                 return MissingTitle();
             }
 
-            var campaign = await campaigns.CreateAsync(title, cancellationToken);
             var (adminId, adminEmail) = AdminEndpoints.Actor(principal);
-            await audit.RecordAsync(adminId, adminEmail, AdminActions.CampaignCreated, null, $"{campaign.Code} · {campaign.Title}", cancellationToken);
+
+            // No code: the server draws a new link. With one, the admin is registering a link
+            // that is already printed, and a printed code can only be kept as it is.
+            if (string.IsNullOrWhiteSpace(request.Code))
+            {
+                var created = await campaigns.CreateAsync(title, cancellationToken);
+                await audit.RecordAsync(adminId, adminEmail, AdminActions.CampaignCreated, null, $"{created.Code} · {created.Title}", cancellationToken);
+                return Results.Ok(new { created.Id, created.Code, created.Title });
+            }
+
+            if (CampaignService.NormalizeCode(request.Code) is not { } code)
+            {
+                return Results.BadRequest(new
+                {
+                    message = "Ese código no sirve: tiene que tener de 4 a 16 letras o números.",
+                    code = "code_invalid",
+                });
+            }
+
+            var (campaign, isNew) = await campaigns.RegisterAsync(title, code, cancellationToken);
+            if (!isNew)
+            {
+                return Results.Conflict(new
+                {
+                    message = $"Ese link ya está registrado como \"{campaign.Title}\".",
+                    code = "code_taken",
+                    title = campaign.Title,
+                });
+            }
+
+            await audit.RecordAsync(adminId, adminEmail, AdminActions.CampaignRegistered, null, $"{campaign.Code} · {campaign.Title}", cancellationToken);
             return Results.Ok(new { campaign.Id, campaign.Code, campaign.Title });
         });
 
@@ -116,5 +145,8 @@ public static class CampaignEndpoints
 }
 
 public sealed record CampaignVisitRequest(string? Code, string? DeviceId);
+
+/// <summary>A new campaign. <c>Code</c> is only sent to register a link that is already printed.</summary>
+public sealed record CampaignCreateRequest(string? Title, string? Code);
 
 public sealed record CampaignTitleRequest(string? Title);

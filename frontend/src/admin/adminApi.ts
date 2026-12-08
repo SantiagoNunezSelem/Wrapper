@@ -122,9 +122,17 @@ export function getAdminCampaignUsers(token: string, id: string): Promise<AdminC
   return request<AdminCampaignUser[]>(`/api/admin/campaigns/${encodeURIComponent(id)}/users`, { method: 'GET' }, token)
 }
 
-/** Crea la campaña y su link. El código lo elige el servidor y no cambia nunca más. */
-export function createAdminCampaign(token: string, title: string): Promise<Pick<AdminCampaign, 'id' | 'code' | 'title'>> {
-  return request('/api/admin/campaigns', { method: 'POST', body: JSON.stringify({ title }) }, token)
+/**
+ * Crea la campaña y su link. Sin `code` el servidor elige uno, que no cambia nunca más; con
+ * `code` registra el de un link que ya está impreso. Si ese código ya tiene campaña responde
+ * 409 `code_taken`, con el título de la que lo tiene en `data.title`.
+ */
+export function createAdminCampaign(
+  token: string,
+  title: string,
+  code?: string,
+): Promise<Pick<AdminCampaign, 'id' | 'code' | 'title'>> {
+  return request('/api/admin/campaigns', { method: 'POST', body: JSON.stringify({ title, code }) }, token)
 }
 
 /** Cambia sólo el título: el link impreso sigue siendo el mismo. */
