@@ -171,6 +171,27 @@ public sealed class CampaignService(AppDbContext db, ClientFingerprint fingerpri
         return campaign;
     }
 
+    /// <summary>
+    /// Registers a link that is already out there — a QR printed before this database knew
+    /// about it — so it starts counting again. The code is the one on the paper, so it is
+    /// kept exactly as it is (<paramref name="code"/> comes already normalized). If a campaign
+    /// already answers to that code nothing is created and that campaign comes back instead:
+    /// two campaigns on one code would split the visits between them at random.
+    /// </summary>
+    public async Task<(Campaign Campaign, bool Created)> RegisterAsync(string title, string code, CancellationToken cancellationToken)
+    {
+        var existing = await db.Campaigns.FirstOrDefaultAsync(item => item.Code == code, cancellationToken);
+        if (existing is not null)
+        {
+            return (existing, false);
+        }
+
+        var campaign = new Campaign { Code = code, Title = title };
+        db.Campaigns.Add(campaign);
+        await db.SaveChangesAsync(cancellationToken);
+        return (campaign, true);
+    }
+
     /// <summary>Only the title moves. The code — the printed link — is never touched.</summary>
     public async Task<Campaign?> RenameAsync(Guid id, string title, CancellationToken cancellationToken)
     {

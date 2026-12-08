@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 using backend.Models;
+using backend.Services;
 using backend.Tests.Infrastructure;
 using Microsoft.EntityFrameworkCore;
 
@@ -74,6 +75,93 @@ public sealed class CampaignEndpointTests(ApiFactory factory) : IClassFixture<Ap
         var response = await admin.PostAsJsonAsync("/api/admin/campaigns", new { title = "   " });
 
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task Registrar_un_link_ya_impreso_conserva_su_codigo_y_empieza_a_contar()
+    {
+        var (admin, adminUser) = factory.CreateAuthenticatedClient(isAdmin: true);
+
+        var response = await admin.PostAsJsonAsync("/api/admin/campaigns", new { title = "Folleto de antes", code = "  Viejo1 " });
+        var body = await ReadJson(response);
+        var id = body.GetProperty("id").GetString()!;
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal("viejo1", body.GetProperty("code").GetString());
+
+        // El QR que se imprimió antes de que se borrara la base apunta a este código: el
+        // primer escaneo después de registrarlo ya cuenta.
+        await Visit("viejo1", "telefono-e");
+        Assert.Equal(1, (await Summary(admin, id)).GetProperty("visits").GetInt32());
+
+        using var db = factory.NewDbContext();
+        Assert.True(await db.AdminAuditEvents.AnyAsync(item =>
+            item.Action == AdminActions.CampaignRegistered
+            && item.AdminId == adminUser.Id
+            && item.Details == "viejo1 · Folleto de antes"));
+    }
+
+    [Fact]
+    public async Task Registrar_un_codigo_que_ya_tiene_campana_responde_409_y_no_la_duplica()
+    {
+        var (admin, _) = factory.CreateAuthenticatedClient(isAdmin: true);
+        var (_, code) = await Create(admin, "La primera");
+
+        var response = await admin.PostAsJsonAsync("/api/admin/campaigns", new { title = "Otra", code = code.ToUpperInvariant() });
+
+        var body = await ReadJson(response);
+        Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+        Assert.Equal("code_taken", body.GetProperty("code").GetString());
+        Assert.Equal("La primera", body.GetProperty("title").GetString());
+        using var db = factory.NewDbContext();
+        Assert.Equal(1, await db.Campaigns.CountAsync(item => item.Code == code));
+        Assert.False(await db.AdminAuditEvents.AnyAsync(item => item.Details == $"{code} · Otra"));
+    }
+
+    [Theory]
+    [InlineData("abc")]
+    [InlineData("ab cd1")]
+    [InlineData("ab-cd1")]
+    [InlineData("https://sitio.com/q/abcd12")]
+    [InlineData("abcdefghijklmnopq")]
+    public async Task Un_codigo_que_no_sirve_no_se_registra(string code)
+    {
+        var (admin, _) = factory.CreateAuthenticatedClient(isAdmin: true);
+        int before;
+        using (var db = factory.NewDbContext())
+        {
+            before = await db.Campaigns.CountAsync();
+        }
+
+        var response = await admin.PostAsJsonAsync("/api/admin/campaigns", new { title = "No va", code });
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Equal("code_invalid", (await ReadJson(response)).GetProperty("code").GetString());
+        using var after = factory.NewDbContext();
+        Assert.Equal(before, await after.Campaigns.CountAsync());
+    }
+
+    [Fact]
+    public async Task Registrar_sin_titulo_no_guarda_el_codigo()
+    {
+        var (admin, _) = factory.CreateAuthenticatedClient(isAdmin: true);
+
+        var response = await admin.PostAsJsonAsync("/api/admin/campaigns", new { title = "  ", code = "sintit1" });
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        using var db = factory.NewDbContext();
+        Assert.False(await db.Campaigns.AnyAsync(item => item.Code == "sintit1"));
+    }
+
+    [Fact]
+    public async Task Un_codigo_en_blanco_es_como_no_mandar_ninguno()
+    {
+        var (admin, _) = factory.CreateAuthenticatedClient(isAdmin: true);
+
+        var response = await admin.PostAsJsonAsync("/api/admin/campaigns", new { title = "Con espacios", code = "   " });
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Matches("^[a-z2-9]{6}$", (await ReadJson(response)).GetProperty("code").GetString());
     }
 
     [Fact]
