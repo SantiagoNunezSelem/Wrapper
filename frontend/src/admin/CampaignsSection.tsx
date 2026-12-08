@@ -1,7 +1,9 @@
-import { useState, type FormEvent } from 'react'
+import { useRef, useState, type ChangeEvent, type FormEvent } from 'react'
 import type { Language } from '../types'
 import type { AdminCopy } from '../copy/adminCopy'
-import { campaignLink } from '../lib/campaign'
+import { ApiError } from '../lib/api'
+import { campaignLink, parseCampaignCode } from '../lib/campaign'
+import { readQrFromImage } from '../lib/qrImage'
 import {
   createAdminCampaign,
   deleteAdminCampaign,
@@ -21,7 +23,9 @@ const conversion = (campaign: AdminCampaign) => (campaign.uniqueVisitors > 0 ? c
 
 /**
  * Campañas: un link por folleto (o por tanda), y qué hizo la gente que entró por cada uno —
- * visitas, registros, trial, pagos. El QR lo arma quien imprime, a partir del link.
+ * visitas, registros, trial, pagos. El QR lo arma quien imprime, a partir del link. Un QR que
+ * ya está impreso y que acá no figura (por ejemplo, porque se borró la base) se vuelve a
+ * contar registrando su link, su código o una imagen del QR.
  */
 export function CampaignsSection({
   token,
@@ -71,7 +75,7 @@ export function CampaignsSection({
     <div className={`adm-stack${loading ? ' is-refreshing' : ''}`}>
       <p className="adm-muted adm-campaign-intro">{c.intro}</p>
 
-      <CreateCampaign
+      <AddCampaign
         token={token}
         copy={copy}
         onCreated={(id) => {
@@ -160,47 +164,147 @@ export function CampaignsSection({
   )
 }
 
-function CreateCampaign({ token, copy, onCreated }: { token: string; copy: AdminCopy; onCreated: (id: string) => void }) {
+type AddMode = 'new' | 'existing'
+
+/**
+ * Dos formas de sumar un link. Crear uno nuevo: el servidor arma el código. O registrar el de
+ * un QR que ya está impreso —por ejemplo, uno que dejó de contar porque se perdió la base—:
+ * se pega su link o su código, o se lee de una imagen del QR, y el servidor lo guarda con ese
+ * mismo código, así que el papel que anda por la calle vuelve a contar.
+ */
+function AddCampaign({ token, copy, onCreated }: { token: string; copy: AdminCopy; onCreated: (id: string) => void }) {
   const c = copy.campaigns
+  const [mode, setMode] = useState<AddMode>('new')
   const [title, setTitle] = useState('')
+  const [link, setLink] = useState('')
   const [busy, setBusy] = useState(false)
-  const [failed, setFailed] = useState(false)
+  const [reading, setReading] = useState(false)
+  const [problem, setProblem] = useState<string | null>(null)
+  const picker = useRef<HTMLInputElement>(null)
+  const existing = mode === 'existing'
+
+  function chooseMode(next: AddMode) {
+    setMode(next)
+    setProblem(null)
+  }
 
   async function submit(event: FormEvent) {
     event.preventDefault()
-    if (!title.trim()) return
+    if (!title.trim() || busy) return
+
+    let code: string | undefined
+    if (existing) {
+      const parsed = parseCampaignCode(link)
+      if (!parsed) {
+        setProblem(c.linkInvalid)
+        return
+      }
+      code = parsed
+    }
+
     setBusy(true)
-    setFailed(false)
+    setProblem(null)
     try {
-      const created = await createAdminCampaign(token, title.trim())
+      const created = await createAdminCampaign(token, title.trim(), code)
       setTitle('')
+      setLink('')
       onCreated(created.id)
-    } catch {
-      setFailed(true)
+    } catch (failure) {
+      setProblem(
+        failure instanceof ApiError && failure.code === 'code_taken'
+          ? fill(c.codeTaken, { title: String(failure.data?.title ?? '') })
+          : existing
+            ? c.registerFailed
+            : c.createFailed,
+      )
     } finally {
       setBusy(false)
     }
   }
 
+  async function readImage(event: ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0]
+    // Se vacía para poder elegir la misma imagen otra vez, por ejemplo después de enderezarla.
+    event.target.value = ''
+    if (!file) return
+
+    setReading(true)
+    setProblem(null)
+    const text = await readQrFromImage(file)
+    setReading(false)
+
+    if (text === null) {
+      setProblem(c.qrNotFound)
+      return
+    }
+
+    // Se muestra lo que trae el QR aunque no sea de una campaña: así se ve qué leyó.
+    setLink(text)
+    if (!parseCampaignCode(text)) {
+      setProblem(c.linkInvalid)
+    }
+  }
+
   return (
     <form className="adm-card adm-campaign-create" onSubmit={submit}>
+      <div className="adm-chips adm-campaign-modes" role="group" aria-label={c.createTitle}>
+        <button
+          type="button"
+          className={`adm-chip${existing ? '' : ' is-on'}`}
+          aria-pressed={!existing}
+          onClick={() => chooseMode('new')}
+        >
+          {c.modeNew}
+        </button>
+        <button
+          type="button"
+          className={`adm-chip${existing ? ' is-on' : ''}`}
+          aria-pressed={existing}
+          onClick={() => chooseMode('existing')}
+        >
+          {c.modeExisting}
+        </button>
+      </div>
+
+      {existing ? (
+        <div className="adm-campaign-field is-wide">
+          <label className="adm-tile-label" htmlFor="adm-campaign-link">
+            {c.linkLabel}
+          </label>
+          <div className="adm-campaign-source">
+            <input
+              id="adm-campaign-link"
+              className="adm-input"
+              value={link}
+              placeholder={c.linkPlaceholder}
+              spellCheck={false}
+              autoComplete="off"
+              onChange={(event) => setLink(event.target.value)}
+            />
+            <button type="button" className="adm-button" disabled={reading} onClick={() => picker.current?.click()}>
+              {reading ? c.readingQr : c.readQr}
+            </button>
+            <input ref={picker} type="file" accept="image/*" hidden aria-label={c.readQr} onChange={readImage} />
+          </div>
+        </div>
+      ) : null}
+
       <label className="adm-campaign-field">
-        <span className="adm-tile-label">{c.createTitle}</span>
+        <span className="adm-tile-label">{c.titleLabel}</span>
         <input
           className="adm-input"
           value={title}
           maxLength={120}
           placeholder={c.titlePlaceholder}
-          aria-label={c.titleLabel}
           onChange={(event) => setTitle(event.target.value)}
         />
       </label>
-      <button type="submit" className="adm-button is-primary" disabled={busy || !title.trim()}>
-        {busy ? c.creating : c.create}
+      <button type="submit" className="adm-button is-primary" disabled={busy || !title.trim() || (existing && !link.trim())}>
+        {existing ? (busy ? c.registering : c.register) : busy ? c.creating : c.create}
       </button>
-      {failed ? (
+      {problem ? (
         <span className="adm-error-text" role="alert">
-          {c.createFailed}
+          {problem}
         </span>
       ) : null}
     </form>
